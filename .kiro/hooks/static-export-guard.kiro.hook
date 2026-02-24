@@ -1,0 +1,16 @@
+{
+  "enabled": true,
+  "name": "Static Export Route Guard",
+  "description": "After writing .tsx files, checks for common Capacitor + static export routing mistakes: .html extensions, window.location.href usage (broken in Capacitor WKWebView), missing export default, and missing generateStaticParams.",
+  "version": "2",
+  "when": {
+    "type": "postToolUse",
+    "toolTypes": [
+      "write"
+    ]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "A .tsx file was just written. This project uses Next.js `output: 'export'` with Capacitor. Check the written file for these common mistakes:\n\n1. Links or navigation using `.html` extensions (e.g. `/jobs.html`, `/job-detail.html?id=`). Remove all `.html` extensions.\n2. Usage of `window.location.href` for page navigation. This is BROKEN in Capacitor's WKWebView — the scheme handler fails silently and the current page reloads. Use `router.push()` from Next.js or the helpers in `lib/navigation.ts` (`navigateToJob`, `navigateToTraining`) instead. Note: `window.location.href` reads (not assignments) and usage inside non-navigation contexts (e.g. logging, extracting hash/search params) are fine.\n3. If the file is a client component imported by a page.tsx (like `SomeClient.tsx`), verify it has `export default function`. A missing `export default` breaks the build.\n4. If the file is inside a `[id]` or `[slug]` dynamic route folder, verify the `page.tsx` in that folder exports `generateStaticParams`.\n\nOnly flag actual violations found in the file content. If the file is clean, do nothing."
+  }
+}

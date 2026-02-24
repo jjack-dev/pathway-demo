@@ -1,0 +1,743 @@
+// ─────────────────────────────────────────────────────────────────
+// RGV Pathways — Prisma Schema
+// Target: Supabase (PostgreSQL)
+// ─────────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ── Enums ─────────────────────────────────────────────────────────
+
+enum UserRole {
+  job_seeker
+  employer
+  training_provider
+  admin
+}
+
+enum OrgType {
+  employer
+  training_provider
+  event_facilitator
+}
+
+enum OrgMemberRole {
+  owner
+  admin
+  recruiter
+  manager
+  poster
+  member
+}
+
+enum JobType {
+  full_time
+  part_time
+  contract
+  internship
+  temporary
+}
+
+enum WorkSetting {
+  on_site
+  hybrid
+  remote
+}
+
+enum JobStatus {
+  draft
+  published
+  closed
+  archived
+}
+
+enum SalaryPeriod {
+  hourly
+  yearly
+}
+
+enum SkillCategory {
+  technical
+  soft
+  certification
+  language
+  tool
+}
+
+enum SkillLevel {
+  beginner
+  intermediate
+  advanced
+  expert
+}
+
+enum TrainingMode {
+  online
+  in_person
+  hybrid
+}
+
+enum DurationUnit {
+  days
+  weeks
+  months
+}
+
+enum TrainingProviderStatus {
+  pending
+  approved
+  rejected
+  suspended
+}
+
+enum EventCategory {
+  networking
+  career_fair
+  workshop
+  seminar
+  meetup
+}
+
+enum PathwayStepType {
+  foundation
+  training
+  job
+  goal
+}
+
+enum PathwayStepStatus {
+  completed
+  current
+  upcoming
+  goal
+}
+
+enum UserPathwayStatus {
+  active
+  paused
+  completed
+  archived
+}
+
+enum ApplicationStatus {
+  submitted
+  reviewed
+  interview
+  offered
+  rejected
+  withdrawn
+}
+
+enum NotificationType {
+  job_match
+  event
+  pathway
+  message
+  application
+  system
+}
+
+enum SavedItemType {
+  job
+  event
+  training
+  pathway
+}
+
+enum PostVisibility {
+  public
+  private
+  connections
+}
+
+enum OnboardingStatus {
+  required
+  in_progress
+  completed
+  skipped
+}
+
+// ── Feature Flags ─────────────────────────────────────────────────
+// Replaces what would otherwise be separate config tables.
+// Org-level toggles for optional features.
+
+
+// ── Users & Auth ──────────────────────────────────────────────────
+// Supabase manages auth.users; this profile table extends it.
+
+model Profile {
+  id              String           @id @default(uuid()) @db.Uuid
+  // When Supabase is enabled, this will FK to auth.users.id
+  email           String           @unique
+  passwordHash    String?          @map("password_hash")
+  firstName       String?          @map("first_name")
+  lastName        String?          @map("last_name")
+  phone           String?
+  avatar          String?
+  role            UserRole         @default(job_seeker)
+  onboardingStatus OnboardingStatus @default(required) @map("onboarding_status")
+  profileCompletion Int            @default(0) @map("profile_completion")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  // Relations
+  jobSeekerProfile JobSeekerProfile?
+  preferences      UserPreferences?
+  skills           UserSkill[]
+  experiences      Experience[]
+  education        Education[]
+  certifications   Certification[]
+  orgMemberships   OrganizationMember[]
+  pathways         UserPathway[]
+  applications     JobApplication[]
+  savedItems       SavedItem[]
+  notifications    Notification[]
+  sentMessages     Message[]        @relation("SentMessages")
+  receivedMessages Message[]        @relation("ReceivedMessages")
+  conversationsAsA Conversation[]   @relation("ConversationParticipantA")
+  conversationsAsB Conversation[]   @relation("ConversationParticipantB")
+  posts            Post[]
+  eventRsvps       EventRsvp[]
+  notificationSettings NotificationSettings?
+  profileViews     ProfileView[]    @relation("ViewedProfile")
+  profileViewers   ProfileView[]    @relation("Viewer")
+  followedOrgs     OrgFollower[]
+  jobsCreated      Job[]            @relation("JobCreator")
+
+  @@map("profiles")
+}
+
+model JobSeekerProfile {
+  profileId       String   @id @map("profile_id") @db.Uuid
+  headline        String?
+  bio             String?
+  locationCity    String?  @map("location_city")
+  locationState   String?  @map("location_state")
+  locationZip     String?  @map("location_zip")
+  currentGoal     String?  @map("current_goal")
+  goalSalary      String?  @map("goal_salary")
+
+  profile         Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@map("job_seeker_profiles")
+}
+
+model UserPreferences {
+  profileId       String   @id @map("profile_id") @db.Uuid
+  preferredCities String[] @map("preferred_cities")
+  preferredZips   String[] @map("preferred_zips")
+  industries      String[]
+  goals           String[]
+  roleInterests   String[] @map("role_interests")
+
+  profile         Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+model NotificationSettings {
+  profileId       String   @id @map("profile_id") @db.Uuid
+  jobMatches      Boolean  @default(true) @map("job_matches")
+  eventReminders  Boolean  @default(true) @map("event_reminders")
+  pathwayUpdates  Boolean  @default(true) @map("pathway_updates")
+  messages        Boolean  @default(true)
+  marketing       Boolean  @default(false)
+
+  profile         Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@map("notification_settings")
+}
+
+// ── Skills ────────────────────────────────────────────────────────
+
+model Skill {
+  id              String        @id @default(uuid()) @db.Uuid
+  name            String        @unique
+  category        SkillCategory
+  description     String?
+  // Self-referencing for skill dependencies
+  parentId        String?       @map("parent_id") @db.Uuid
+  parent          Skill?        @relation("SkillDependencies", fields: [parentId], references: [id])
+  dependents      Skill[]       @relation("SkillDependencies")
+
+  userSkills      UserSkill[]
+  jobSkills       JobSkill[]
+  trainingSkills  TrainingSkill[]
+
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  @@map("skills")
+}
+
+model UserSkill {
+  profileId       String     @map("profile_id") @db.Uuid
+  skillId         String     @map("skill_id") @db.Uuid
+  level           SkillLevel @default(beginner)
+  verified        Boolean    @default(false)
+
+  profile         Profile    @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  skill           Skill      @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@id([profileId, skillId])
+  @@map("user_skills")
+}
+
+// ── Experience / Education / Certifications ───────────────────────
+
+model Experience {
+  id              String    @id @default(uuid()) @db.Uuid
+  profileId       String    @map("profile_id") @db.Uuid
+  title           String
+  company         String
+  locationCity    String?   @map("location_city")
+  locationState   String?   @map("location_state")
+  startDate       DateTime? @map("start_date")
+  endDate         DateTime? @map("end_date")
+  isCurrent       Boolean   @default(false) @map("is_current")
+  description     String?
+
+  profile         Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@map("experiences")
+}
+
+model Education {
+  id              String    @id @default(uuid()) @db.Uuid
+  profileId       String    @map("profile_id") @db.Uuid
+  institution     String
+  degree          String
+  field           String
+  startDate       DateTime? @map("start_date")
+  endDate         DateTime? @map("end_date")
+  isCurrent       Boolean   @default(false) @map("is_current")
+
+  profile         Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@map("education")
+}
+
+model Certification {
+  id              String    @id @default(uuid()) @db.Uuid
+  profileId       String    @map("profile_id") @db.Uuid
+  name            String
+  issuer          String
+  issueDate       DateTime  @map("issue_date")
+  expirationDate  DateTime? @map("expiration_date")
+  credentialId    String?   @map("credential_id")
+
+  profile         Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@map("certifications")
+}
+
+
+// ── Organizations ─────────────────────────────────────────────────
+// Unified org model: employers, training providers, event facilitators.
+// An org can be multiple types simultaneously.
+
+model Organization {
+  id              String        @id @default(uuid()) @db.Uuid
+  name            String
+  slug            String        @unique
+  description     String?
+  logo            String?
+  website         String?
+  industry        String?
+  locationCity    String?       @map("location_city")
+  locationState   String?       @map("location_state")
+  locationZip     String?       @map("location_zip")
+  verified        Boolean       @default(false)
+  orgTypes        OrgType[]     @map("org_types")
+
+  // Feature flags — org-level toggles
+  enableInAppApplications Boolean @default(false) @map("enable_in_app_applications")
+
+  // Training provider approval (only relevant when org_types includes training_provider)
+  trainingProviderStatus TrainingProviderStatus? @map("training_provider_status")
+
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  members         OrganizationMember[]
+  jobs            Job[]
+  events          Event[]
+  trainingPrograms TrainingProgram[]
+  followers       OrgFollower[]
+  providerRatings ProviderRating[]
+
+  @@map("organizations")
+}
+
+model OrganizationMember {
+  orgId           String        @map("org_id") @db.Uuid
+  profileId       String        @map("profile_id") @db.Uuid
+  role            OrgMemberRole @default(member)
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  organization    Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  profile         Profile       @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@id([orgId, profileId])
+  @@map("organization_members")
+}
+
+model OrgFollower {
+  profileId       String   @map("profile_id") @db.Uuid
+  orgId           String   @map("org_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  profile         Profile      @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  organization    Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@id([profileId, orgId])
+  @@map("org_followers")
+}
+
+// ── Provider Ratings ──────────────────────────────────────────────
+// Orgs/employers can rate training providers and specific programs.
+
+model ProviderRating {
+  id              String       @id @default(uuid()) @db.Uuid
+  ratingOrgId     String       @map("rating_org_id") @db.Uuid
+  ratedOrgId      String       @map("rated_org_id") @db.Uuid
+  trainingId      String?      @map("training_id") @db.Uuid
+  score           Int          // 1-5
+  comment         String?
+  createdAt       DateTime     @default(now()) @map("created_at")
+
+  ratingOrg       Organization    @relation(fields: [ratedOrgId], references: [id], onDelete: Cascade)
+  training        TrainingProgram? @relation(fields: [trainingId], references: [id], onDelete: SetNull)
+
+  @@map("provider_ratings")
+}
+
+// ── Jobs ──────────────────────────────────────────────────────────
+
+model Job {
+  id              String      @id @default(uuid()) @db.Uuid
+  orgId           String      @map("org_id") @db.Uuid
+  createdById     String?     @map("created_by") @db.Uuid
+  title           String
+  description     String
+  locationCity    String?     @map("location_city")
+  locationState   String?     @map("location_state")
+  locationZip     String?     @map("location_zip")
+  type            JobType
+  workSetting     WorkSetting @default(on_site) @map("work_setting")
+  salaryMin       Int?        @map("salary_min")
+  salaryMax       Int?        @map("salary_max")
+  salaryPeriod    SalaryPeriod? @map("salary_period")
+  salaryCurrency  String      @default("USD") @map("salary_currency")
+  status          JobStatus   @default(draft)
+  requirements    String[]
+  benefits        String[]
+  isRemote        Boolean     @default(false) @map("is_remote")
+  applicantCount  Int         @default(0) @map("applicant_count")
+  postedAt        DateTime?   @map("posted_at")
+  expiresAt       DateTime?   @map("expires_at")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  organization    Organization    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy       Profile?        @relation("JobCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  skills          JobSkill[]
+  applications    JobApplication[]
+  trainingJobs    TrainingRelatedJob[]
+
+  @@map("jobs")
+}
+
+model JobSkill {
+  jobId           String @map("job_id") @db.Uuid
+  skillId         String @map("skill_id") @db.Uuid
+
+  job             Job    @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  skill           Skill  @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@id([jobId, skillId])
+  @@map("job_skills")
+}
+
+// ── Job Applications ──────────────────────────────────────────────
+
+model JobApplication {
+  id              String            @id @default(uuid()) @db.Uuid
+  jobId           String            @map("job_id") @db.Uuid
+  profileId       String            @map("profile_id") @db.Uuid
+  status          ApplicationStatus @default(submitted)
+  coverLetter     String?           @map("cover_letter")
+  resumeUrl       String?           @map("resume_url")
+  matchScore      Int?              @map("match_score")
+  appliedAt       DateTime          @default(now()) @map("applied_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+
+  job             Job     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  profile         Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, profileId])
+  @@map("job_applications")
+}
+
+
+// ── Training Programs ─────────────────────────────────────────────
+
+model TrainingProgram {
+  id              String       @id @default(uuid()) @db.Uuid
+  orgId           String       @map("org_id") @db.Uuid
+  title           String
+  description     String
+  durationValue   Int          @map("duration_value")
+  durationUnit    DurationUnit @map("duration_unit")
+  costAmount      Int          @default(0) @map("cost_amount")
+  costCurrency    String       @default("USD") @map("cost_currency")
+  isFree          Boolean      @default(false) @map("is_free")
+  financialAid    Boolean      @default(false) @map("financial_aid")
+  mode            TrainingMode
+  image           String?
+  careerOutcome   String?      @map("career_outcome")
+  prerequisites   String[]
+  curriculum      String[]
+  rating          Float?
+  enrolled        Int          @default(0)
+  completionRate  Int?         @map("completion_rate")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
+
+  organization    Organization       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  skills          TrainingSkill[]
+  relatedJobs     TrainingRelatedJob[]
+  ratings         ProviderRating[]
+
+  @@map("training_programs")
+}
+
+model TrainingSkill {
+  trainingId      String @map("training_id") @db.Uuid
+  skillId         String @map("skill_id") @db.Uuid
+
+  training        TrainingProgram @relation(fields: [trainingId], references: [id], onDelete: Cascade)
+  skill           Skill           @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@id([trainingId, skillId])
+  @@map("training_skills")
+}
+
+model TrainingRelatedJob {
+  trainingId      String @map("training_id") @db.Uuid
+  jobId           String @map("job_id") @db.Uuid
+
+  training        TrainingProgram @relation(fields: [trainingId], references: [id], onDelete: Cascade)
+  job             Job             @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@id([trainingId, jobId])
+  @@map("training_related_jobs")
+}
+
+// ── Events ────────────────────────────────────────────────────────
+// Only organizations can create events.
+
+model Event {
+  id              String        @id @default(uuid()) @db.Uuid
+  orgId           String        @map("org_id") @db.Uuid
+  title           String
+  description     String?
+  category        EventCategory @default(meetup)
+  startAt         DateTime      @map("start_at")
+  endAt           DateTime?     @map("end_at")
+  timeDisplay     String?       @map("time_display")
+  venueName       String?       @map("venue_name")
+  address         String?
+  locationCity    String?       @map("location_city")
+  locationState   String?       @map("location_state")
+  lat             Float?
+  lng             Float?
+  isVirtual       Boolean       @default(false) @map("is_virtual")
+  virtualUrl      String?       @map("virtual_url")
+  image           String?
+  maxAttendees    Int?          @map("max_attendees")
+  attendeeCount   Int           @default(0) @map("attendee_count")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  organization    Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  rsvps           EventRsvp[]
+
+  @@map("events")
+}
+
+model EventRsvp {
+  profileId       String   @map("profile_id") @db.Uuid
+  eventId         String   @map("event_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  profile         Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  event           Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([profileId, eventId])
+  @@map("event_rsvps")
+}
+
+// ── Pathways ──────────────────────────────────────────────────────
+// Templates are managed by app admins. Users adopt a template.
+
+model PathwayTemplate {
+  id              String   @id @default(uuid()) @db.Uuid
+  title           String
+  description     String?
+  targetSalary    String?  @map("target_salary")
+  timelineText    String?  @map("timeline_text")
+  openingsCount   Int?     @map("openings_count")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  steps           PathwayTemplateStep[]
+  userPathways    UserPathway[]
+
+  @@map("pathway_templates")
+}
+
+model PathwayTemplateStep {
+  id              String            @id @default(uuid()) @db.Uuid
+  templateId      String            @map("template_id") @db.Uuid
+  orderIndex      Int               @map("order_index")
+  type            PathwayStepType
+  title           String
+  subtitle        String?
+
+  template        PathwayTemplate   @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@unique([templateId, orderIndex])
+  @@map("pathway_template_steps")
+}
+
+model UserPathway {
+  id              String             @id @default(uuid()) @db.Uuid
+  profileId       String             @map("profile_id") @db.Uuid
+  templateId      String             @map("template_id") @db.Uuid
+  status          UserPathwayStatus  @default(active)
+  startedAt       DateTime           @default(now()) @map("started_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+
+  profile         Profile            @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  template        PathwayTemplate    @relation(fields: [templateId], references: [id])
+  stepProgress    UserPathwayStepProgress[]
+
+  @@map("user_pathways")
+}
+
+model UserPathwayStepProgress {
+  id              String            @id @default(uuid()) @db.Uuid
+  userPathwayId   String            @map("user_pathway_id") @db.Uuid
+  stepTitle       String            @map("step_title")
+  stepSubtitle    String?           @map("step_subtitle")
+  orderIndex      Int               @map("order_index")
+  status          PathwayStepStatus @default(upcoming)
+  completed       Boolean           @default(false)
+  completedAt     DateTime?         @map("completed_at")
+
+  userPathway     UserPathway       @relation(fields: [userPathwayId], references: [id], onDelete: Cascade)
+
+  @@map("user_pathway_step_progress")
+}
+
+// ── Messaging ─────────────────────────────────────────────────────
+
+model Conversation {
+  id              String    @id @default(uuid()) @db.Uuid
+  participantAId  String    @map("participant_a_id") @db.Uuid
+  participantBId  String    @map("participant_b_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  participantA    Profile   @relation("ConversationParticipantA", fields: [participantAId], references: [id], onDelete: Cascade)
+  participantB    Profile   @relation("ConversationParticipantB", fields: [participantBId], references: [id], onDelete: Cascade)
+  messages        Message[]
+
+  @@unique([participantAId, participantBId])
+  @@map("conversations")
+}
+
+model Message {
+  id              String    @id @default(uuid()) @db.Uuid
+  conversationId  String    @map("conversation_id") @db.Uuid
+  senderId        String    @map("sender_id") @db.Uuid
+  recipientId     String    @map("recipient_id") @db.Uuid
+  text            String
+  readAt          DateTime? @map("read_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender          Profile      @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient       Profile      @relation("ReceivedMessages", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@map("messages")
+}
+
+// ── Notifications ─────────────────────────────────────────────────
+
+model Notification {
+  id              String           @id @default(uuid()) @db.Uuid
+  profileId       String           @map("profile_id") @db.Uuid
+  type            NotificationType
+  title           String
+  body            String?
+  referenceId     String?          @map("reference_id") @db.Uuid
+  readAt          DateTime?        @map("read_at")
+  createdAt       DateTime         @default(now()) @map("created_at")
+
+  profile         Profile          @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+// ── Saved Items ───────────────────────────────────────────────────
+
+model SavedItem {
+  id              String        @id @default(uuid()) @db.Uuid
+  profileId       String        @map("profile_id") @db.Uuid
+  itemType        SavedItemType @map("item_type")
+  itemId          String        @map("item_id") @db.Uuid
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  profile         Profile       @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, itemType, itemId])
+  @@map("saved_items")
+}
+
+// ── Posts / Feed ──────────────────────────────────────────────────
+
+model Post {
+  id              String         @id @default(uuid()) @db.Uuid
+  profileId       String         @map("profile_id") @db.Uuid
+  content         String
+  visibility      PostVisibility @default(public)
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  profile         Profile        @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@map("posts")
+}
+
+// ── Profile Insights ──────────────────────────────────────────────
+
+model ProfileView {
+  id              String   @id @default(uuid()) @db.Uuid
+  viewedProfileId String   @map("viewed_profile_id") @db.Uuid
+  viewerId        String?  @map("viewer_id") @db.Uuid
+  viewedAt        DateTime @default(now()) @map("viewed_at")
+
+  viewedProfile   Profile  @relation("ViewedProfile", fields: [viewedProfileId], references: [id], onDelete: Cascade)
+  viewer          Profile? @relation("Viewer", fields: [viewerId], references: [id], onDelete: SetNull)
+
+  @@map("profile_views")
+}
